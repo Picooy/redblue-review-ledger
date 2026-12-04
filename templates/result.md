@@ -4,6 +4,7 @@ approved_review: "<批准本次结果的 rounds/NN-review.md>"
 base_sha: "<来自 request.md 的固定基线>"
 initial_head_sha: "<来自 request.md 的首次送审 head_sha>"
 reviewed_sha: "<来自 approved_review 的最终获批 SHA>"
+archive_ref: "<业务仓库锁定的 refs/reviews/<ledger_id>/<review_id>>"
 ---
 
 # 审查结案

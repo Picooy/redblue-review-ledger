@@ -1,12 +1,12 @@
 # 红蓝对抗代码审查账本
 
-每场审查占用一个账本分支。业务仓库保存待审提交和逐轮修复，账本保存请求、裁定、回应和结案记录。两个会话都从本目录的 [SKILL.md](SKILL.md) 接入。
+每场审查占用一条独立的账本引用。业务仓库保存待审提交和逐轮修复，账本保存请求、裁定、回应和结案记录。两个会话都从本目录的 [SKILL.md](SKILL.md) 接入。
 
-| 账本分支 | 内容 |
+| 账本引用 / 分支 | 内容 |
 | --- | --- |
 | `main` | 新建审查的起点，保存协议和空白模板。 |
-| `open/<id>` | `request.md` 锁定范围，`rounds/NN-review.md` 和 `rounds/NN-closure.md` 按回合交接。 |
-| `closed/<id>` | 红方已批准。`result.md` 记录基线、初始与最终获批提交的 ID，以及对应的批准记录。 |
-| `abandoned/<id>` | 用户中止了审查，保留当时的记录。 |
+| `refs/ledger/open/<id>` | 进行中的审查专用引用（兼容旧版 `open/<id>`），`request.md` 锁定范围，`rounds/NN-review.md` 和 `rounds/NN-closure.md` 按回合交接。 |
+| `closed/<id>` | 红方已批准的不可变归档分支。`result.md` 记录基线、初始与最终获批提交的 ID，以及对应的批准记录。 |
+| `abandoned/<id>` | 用户中止审查后保留记录的不可变分支。 |
 
 用 `git show closed/<id>:result.md` 查看结案记录。蓝方归档后会询问如何处理结果，可以保留现状、导出补丁、整理提交或指定落地分支。补丁按需从业务仓库导出。

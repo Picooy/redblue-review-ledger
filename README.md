@@ -31,7 +31,7 @@ workspace/
 └── my-app-ledger/      # 双方共用的独立审查账本仓库
 ```
 
-> 若将账本目录放在业务项目目录内部，请务必将其加入业务仓库的 `.gitignore`，避免形成嵌套 Git 仓库。
+> 若将账本目录放在业务项目目录内部，请务必将其加入业务仓库的 `.gitignore`（或本地 `.git/info/exclude`），避免形成嵌套 Git 仓库。
 
 ---
 
@@ -120,7 +120,7 @@ bash scripts/init-ledger.sh /path/to/my-app-ledger
 ## 异常处理与人工介入
 
 - **双方异议僵持**：蓝方可以对问题提出有据异议而不改代码；若红方连续两轮复审仍维持原判，会在审查结论中提示你介入拍板——你可直接指示红方放行，或指示蓝方按要求修改。
-- **中途放弃审查**：对任一会话说 `放弃当前这场审查`，它会将账本分支重命名为 `abandoned/<ID>`，保留记录同时腾出 `open/*` 槽位。
+- **中途放弃审查**：对任一会话说 `放弃当前这场审查`，它会将进行中的审查原子归档为 `abandoned/<ID>` 分支，保留记录同时腾出开放审查槽位。
 - **查阅历史记录**：账本的 `main` 分支始终保持初始干净状态，所有历史审查均保存在 `closed/<ID>`（已通过）和 `abandoned/<ID>`（已废弃）分支中：
   ```powershell
   git -C D:\workspace\my-app-ledger branch --list 'closed/*' 'abandoned/*'

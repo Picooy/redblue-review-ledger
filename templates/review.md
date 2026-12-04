@@ -18,4 +18,4 @@ verdict: changes_requested
 
 ## 验证结果
 
-<记录在 reviewed_sha 上核对的改动范围、验证目录（若本场由红方新建了临时 worktree 请注明路径供归档时清除）、亲自执行的测试/复现命令及结果。>
+<记录在 reviewed_sha 上核对的改动范围、验证目录（若本场由红方新建了临时 worktree 请注明路径及写入 <wt_gitdir>/review-instance-id 的实例 ID；若初始化了可重建依赖/缓存且需归档自动清理，附显式标注 hash_mode: no-filters 的逐文件相对路径与 git hash-object --no-filters 原始字节哈希快照清单）、亲自执行的测试/复现命令及结果。>
