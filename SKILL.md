@@ -15,12 +15,12 @@ description: >-
 当用户要求在某个路径（或“业务仓库同级目录”等位置；若未指定文件夹名，默认取 `<业务仓库父目录>/<业务仓库名>-ledger`）创建新的审查账本仓库时：
 
 1. **安全与源协议预检**：
-   - 预检模板源目录中协议固定的必需源文件全部存在（缺一即中止）：`.gitattributes`、`SKILL.md`、`templates/closure.md`、`templates/ledger-readme.md`、`templates/request.md`、`templates/result.md`、`templates/review.md`。
+   - 预检模板源目录中协议固定的必需源文件全部存在（缺一即中止）：`.gitattributes`、`SKILL.md`、`scripts/commit-handoff.ps1`、`scripts/commit-handoff.sh`、`templates/closure.md`、`templates/ledger-readme.md`、`templates/request.md`、`templates/result.md`、`templates/review.md`。
    - 目标路径 `<LEDGER_DIR>` 严禁为符号链接（或重解析点）或普通文件。
    - 若 `<LEDGER_DIR>` 已存在，必须显式枚举目录内容并确认枚举命令本身执行成功且结果为空（**严禁吞掉列目录权限错误将枚举失败误判为空目录**）；严禁覆盖任何已有非空目录。
 2. **创建干净账本（剥离模板自身 Git 历史）**：
    设 `<SKILL_DIR>` 为当前所读取 `SKILL.md` 所在的目录：
-   - **优先调用初始化脚本**（若 `<SKILL_DIR>/scripts/` 存在）：
+   - **优先调用初始化脚本**（若 `<SKILL_DIR>/scripts/init-ledger.ps1` 或 `init-ledger.sh` 存在）：
      - Windows：
        ```powershell
        powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/scripts/init-ledger.ps1" "<LEDGER_DIR>"
@@ -37,10 +37,10 @@ description: >-
         ```bash
         git -C "<LEDGER_DIR>" config --local review.ledgerId "<12位小写十六进制随机串>"
         ```
-     3. 新建 `<LEDGER_DIR>/templates`，**仅逐个复制协议规定的固定文件**（严禁整目录盲目复制 `templates/`，避免夹带源目录中的本地备份或编辑草稿）：复制 `.gitattributes`、`SKILL.md` 及 `templates/` 下的 `closure.md`、`ledger-readme.md`、`request.md`、`result.md`、`review.md`，并将 `templates/ledger-readme.md` 复制为 `<LEDGER_DIR>/README.md`。
-     4. 按协议独立定义的**固定 8 项路径**执行 `git add -f --` 强制暂存（绕过全局 `core.excludesFile` 忽略规则）并提交，随后用 `ls-tree` 校验初始提交文件集合与该固定 8 项协议清单完全一致：
+     3. 新建 `<LEDGER_DIR>/templates` 与 `<LEDGER_DIR>/scripts`，**仅逐个复制协议规定的固定文件**（严禁整目录盲目复制，避免夹带源目录中的本地备份或编辑草稿）：复制 `.gitattributes`、`SKILL.md`、`scripts/commit-handoff.ps1`、`scripts/commit-handoff.sh` 及 `templates/` 下的 `closure.md`、`ledger-readme.md`、`request.md`、`result.md`、`review.md`，并将 `templates/ledger-readme.md` 复制为 `<LEDGER_DIR>/README.md`。
+     4. 按协议独立定义的**固定 10 项路径**执行 `git add -f --` 强制暂存（绕过全局 `core.excludesFile` 忽略规则）并提交，随后用 `ls-tree` 校验初始提交文件集合与该固定 10 项协议清单完全一致：
         ```bash
-        git -C "<LEDGER_DIR>" add -f -- .gitattributes README.md SKILL.md templates/closure.md templates/ledger-readme.md templates/request.md templates/result.md templates/review.md
+        git -C "<LEDGER_DIR>" add -f -- .gitattributes README.md SKILL.md scripts/commit-handoff.ps1 scripts/commit-handoff.sh templates/closure.md templates/ledger-readme.md templates/request.md templates/result.md templates/review.md
         git -C "<LEDGER_DIR>" commit -m "Initialize review ledger"
         git -C "<LEDGER_DIR>" ls-tree -r --name-only HEAD
         ```
@@ -112,109 +112,27 @@ description: >-
    - **角色校验**：若当前账本状态应由另一方执行（例如停留在 `stage: request` 却收到“蓝方闭环”指令），停下并向用户说明当前所处阶段。
    - **旧版分支只读承接与无痛晋升**：若发现的是旧版 `refs/heads/open/<review_id>`（尚未存在 `refs/ledger/open/<review_id>`），可通过 `git -C "<LEDGER_DIR>" show "<expected_tip_sha>:SKILL.md"`（或 `:README.md`）查阅创建该审查时的历史说明；但按本规范推进任何后续交接时，**严禁执行 `update` 或 `delete` 改动或删除 `refs/heads/open/<review_id>`**（避免并发 `git worktree add`、`reftable` `git switch` 或 `bisect` 检出旧分支的工作区出现 `D ...` 暂存删除或 `HEAD` 悬空），而是通过单次引用事务校验 `refs/heads/open/<review_id>` 仍停留在 `<expected_tip_sha>` 并原子创建 `refs/ledger/open/<review_id>` 承接新提交，原旧版 `refs/heads/open/<review_id>` 保持只读不动供已有工作区继续使用；若当前旧分支已被其他会话抢先改动导致 `verify` 失败，则暂停交接并重新核查。历史 `merged.md` 仍可查阅。
 4. **账本交接原子事务写入规程（所有阶段写账本统一遵循）**：
-   每次向账本提交单份交接文件 `<handoff_path>` 时，必须严格满足以下四项硬约束：
-   - **目标引用恒为 `refs/ledger/open/<review_id>`（绝不改动 `refs/heads/open/*`）**：新建审查、追加交接以及首次承接旧版 `refs/heads/open/<review_id>` 的后续交接，**写入目标一律为 `refs/ledger/open/<review_id>`**；全流程永远不对 `refs/heads/open/<review_id>` 执行 `update` 或 `delete`（仅在新建时断言其不存在，或在首次承接旧版审查时以 `verify` 确认其尖端未变）。
-   - **调用者 `GIT_INDEX_FILE` 原样恢复**：切换临时索引前先读取进程原有的 `GIT_INDEX_FILE` 值及其存在状态，在成功和失败两条路径的清理块中精确恢复原值（原先未设置时清除变量，原先已设置时恢复原路径）。
-   - **失败即停、单路径强绑定与成功发布前保草稿**：在账本外部临时目录生成 `<TMP_FILE>`（模板通过 `git -C "<LEDGER_DIR>" show "<parent_tip_sha>:templates/<模板名>"` 读取，不触碰账本工作区文件）。每步显式判错（Bash 使用 `( set -euo pipefail; ... )`，PowerShell 逐步校验 `$LASTEXITCODE`），`diff-tree` 断言新树相对 `<parent_tip_sha>` **有且仅有 `<handoff_path>` 一项变更**后才执行 `commit-tree`；**仅在 `git update-ref --stdin` 返回 0 成功发布后才删除 `<TMP_FILE>`**，任何失败均保留草稿。
-   - **哈希算法与后端无关的 `update-ref --stdin` 单事务提交**：严禁硬编码 40 位全零字符串，统一用 `verify`（无旧值断言不存在）与 `create`/`update` 在同一事务中完成校验与写入（同时兼容 SHA-1 / SHA-256 与 `files` / `reftable`）：
-     - Bash（macOS / Linux / Git Bash）：
-       ```bash
-       (
-         set -euo pipefail
-         LEDGER_DIR="<LEDGER_DIR>"
-         REVIEW_ID="<review_id>"
-         PARENT_SHA="<parent_tip_sha>"
-         HANDOFF_PATH="<handoff_path>"
-         TMP_FILE="<TMP_FILE>"
-         TMP_INDEX="<TMP_INDEX>"
-         COMMIT_MSG="<commit_msg>"
-         trap 'rm -f -- "$TMP_INDEX"' EXIT
-
-         BLOB_SHA="$(git -C "$LEDGER_DIR" hash-object -w --path="$HANDOFF_PATH" -- "$TMP_FILE")"
-         GIT_INDEX_FILE="$TMP_INDEX" git -C "$LEDGER_DIR" read-tree "$PARENT_SHA"
-         GIT_INDEX_FILE="$TMP_INDEX" git -C "$LEDGER_DIR" update-index --add --cacheinfo "100644,${BLOB_SHA},${HANDOFF_PATH}"
-         TREE_SHA="$(GIT_INDEX_FILE="$TMP_INDEX" git -C "$LEDGER_DIR" write-tree)"
-         rm -f -- "$TMP_INDEX"
-
-         CHANGED_PATHS="$(git -C "$LEDGER_DIR" diff-tree --name-only -r "$PARENT_SHA" "$TREE_SHA")"
-         if [ "$CHANGED_PATHS" != "$HANDOFF_PATH" ]; then
-           echo "错误: 账本提交路径校验不符（实际: $CHANGED_PATHS），已保留草稿并中止" >&2
-           exit 1
-         fi
-         NEW_COMMIT="$(git -C "$LEDGER_DIR" commit-tree "$TREE_SHA" -p "$PARENT_SHA" -m "$COMMIT_MSG")"
-
-         # 1) 新建审查执行（创建 refs/ledger/open/$REVIEW_ID）:
-         printf 'verify refs/heads/open/%s\nverify refs/heads/closed/%s\nverify refs/heads/abandoned/%s\ncreate refs/ledger/open/%s %s\n' \
-           "$REVIEW_ID" "$REVIEW_ID" "$REVIEW_ID" "$REVIEW_ID" "$NEW_COMMIT" | git -C "$LEDGER_DIR" update-ref --stdin
-         # 2) 首次承接旧版 refs/heads/open/$REVIEW_ID 执行（保留旧分支只读不动，原子创建 refs/ledger/open/$REVIEW_ID）:
-         # printf 'verify refs/heads/closed/%s\nverify refs/heads/abandoned/%s\nverify refs/heads/open/%s %s\ncreate refs/ledger/open/%s %s\n' \
-         #   "$REVIEW_ID" "$REVIEW_ID" "$REVIEW_ID" "$PARENT_SHA" "$REVIEW_ID" "$NEW_COMMIT" | git -C "$LEDGER_DIR" update-ref --stdin
-         # 3) 在 refs/ledger/open/$REVIEW_ID 上追加交接执行:
-         # printf 'verify refs/heads/closed/%s\nverify refs/heads/abandoned/%s\nupdate refs/ledger/open/%s %s %s\n' \
-         #   "$REVIEW_ID" "$REVIEW_ID" "$REVIEW_ID" "$NEW_COMMIT" "$PARENT_SHA" | git -C "$LEDGER_DIR" update-ref --stdin
-
-         rm -f -- "$TMP_FILE"
-       )
-       ```
-     - PowerShell（Windows）：
-       ```powershell
-       $LedgerDir   = "<LEDGER_DIR>"
-       $ReviewId    = "<review_id>"
-       $ParentSha   = "<parent_tip_sha>"
-       $HandoffPath = "<handoff_path>"
-       $TmpFile     = "<TMP_FILE>"
-       $TmpIndex    = "<TMP_INDEX>"
-       $TmpTx       = "<TMP_TX>"
-       $CommitMsg   = "<commit_msg>"
-
-       $SavedCallerIndex = [Environment]::GetEnvironmentVariable('GIT_INDEX_FILE', 'Process')
-       try {
-           $BlobOut = git -C $LedgerDir hash-object -w --path=$HandoffPath -- $TmpFile
-           if (($LASTEXITCODE -ne 0) -or [string]::IsNullOrWhiteSpace("$BlobOut")) { throw "写入 Git blob 失败" }
-           $BlobSha = "$BlobOut".Trim()
-
-           [Environment]::SetEnvironmentVariable('GIT_INDEX_FILE', $TmpIndex, 'Process')
-           try {
-               git -C $LedgerDir read-tree $ParentSha
-               if ($LASTEXITCODE -ne 0) { throw "读取父提交树失败" }
-               git -C $LedgerDir update-index --add --cacheinfo "100644,$BlobSha,$HandoffPath"
-               if ($LASTEXITCODE -ne 0) { throw "更新临时索引失败" }
-               $TreeOut = git -C $LedgerDir write-tree
-               if (($LASTEXITCODE -ne 0) -or [string]::IsNullOrWhiteSpace("$TreeOut")) { throw "生成提交树失败" }
-               $TreeSha = "$TreeOut".Trim()
-           } finally {
-               [Environment]::SetEnvironmentVariable('GIT_INDEX_FILE', $SavedCallerIndex, 'Process')
-               Remove-Item -LiteralPath $TmpIndex -Force -ErrorAction SilentlyContinue
-           }
-
-           $Changed = @(git -C $LedgerDir diff-tree --name-only -r $ParentSha $TreeSha)
-           if (($LASTEXITCODE -ne 0) -or ($Changed.Count -ne 1) -or ($Changed[0] -cne $HandoffPath)) {
-               throw "账本提交路径校验不符（实际: $($Changed -join ', ')），已保留草稿并中止"
-           }
-
-           $CommitOut = git -C $LedgerDir commit-tree $TreeSha -p $ParentSha -m $CommitMsg
-           if (($LASTEXITCODE -ne 0) -or [string]::IsNullOrWhiteSpace("$CommitOut")) { throw "创建账本提交对象失败" }
-           $NewCommit = "$CommitOut".Trim()
-
-           # 1) 新建审查用: $RefActionLines = "verify refs/heads/open/$ReviewId`ncreate refs/ledger/open/$ReviewId $NewCommit"
-           # 2) 首次承接旧版 refs/heads/open/$ReviewId（保留旧分支只读不动，晋升到专用引用）:
-           #    $RefActionLines = "verify refs/heads/open/$ReviewId $ParentSha`ncreate refs/ledger/open/$ReviewId $NewCommit"
-           # 3) 在 refs/ledger/open/$ReviewId 上追加交接用:
-           #    $RefActionLines = "update refs/ledger/open/$ReviewId $NewCommit $ParentSha"
-           $RefActionLines = "<ref_action_lines>"
-           $TxText = "verify refs/heads/closed/$ReviewId`nverify refs/heads/abandoned/$ReviewId`n$RefActionLines`n"
-           [System.IO.File]::WriteAllText($TmpTx, $TxText, [System.Text.UTF8Encoding]::new($false))
-           $Proc = Start-Process -FilePath "git" -WorkingDirectory $LedgerDir -ArgumentList "update-ref --stdin" -RedirectStandardInput $TmpTx -NoNewWindow -Wait -PassThru
-           if ($Proc.ExitCode -ne 0) {
-               throw "账本引用事务提交失败（ExitCode=$($Proc.ExitCode)），已保留草稿并中止"
-           }
-       } finally {
-           [Environment]::SetEnvironmentVariable('GIT_INDEX_FILE', $SavedCallerIndex, 'Process')
-           Remove-Item -LiteralPath $TmpIndex, $TmpTx -Force -ErrorAction SilentlyContinue
-       }
-       Remove-Item -LiteralPath $TmpFile -Force -ErrorAction SilentlyContinue
-       ```
-     若事务失败，严禁强行覆盖或删除 `<TMP_FILE>`，应保留草稿并重新从本节第 1 步核查最新状态。
+   先在账本目录外部的系统临时目录写好交接文件 `<TMP_FILE>`（模板通过 `git -C "<LEDGER_DIR>" show "<parent_tip_sha>:templates/<模板名>"` 读取，严禁改写账本工作区文件），随后直接调用账本自带的交接脚本（若旧版账本尚未包含该脚本，可调用 `<SKILL_DIR>/scripts/commit-handoff.*`）：
+   - **Windows（PowerShell）**：
+     ```powershell
+     powershell -NoProfile -ExecutionPolicy Bypass -File "<LEDGER_DIR>/scripts/commit-handoff.ps1" `
+       -LedgerDir "<LEDGER_DIR>" -Mode "<create|promote|update>" -ReviewId "<review_id>" `
+       -ParentSha "<parent_tip_sha>" -HandoffPath "<handoff_path>" -InputFile "<TMP_FILE>" -Message "<commit_msg>"
+     ```
+   - **macOS / Linux / Git Bash**：
+     ```bash
+     bash "<LEDGER_DIR>/scripts/commit-handoff.sh" \
+       --ledger "<LEDGER_DIR>" --mode "<create|promote|update>" --review-id "<review_id>" \
+       --parent-sha "<parent_tip_sha>" --path "<handoff_path>" --file "<TMP_FILE>" --message "<commit_msg>"
+     ```
+   - **三种 `--mode` / `-Mode` 取值**：
+     - `create`：发起新审查（`<parent_tip_sha>` 取 `refs/heads/main^{commit}`），原子验证 `open/`、`closed/`、`abandoned/` 均不存在并创建 `refs/ledger/open/<review_id>`；
+     - `promote`：首次承接旧版 `refs/heads/open/<review_id>`，保留旧分支只读不动、验证其尖端仍为 `<parent_tip_sha>` 并原子创建 `refs/ledger/open/<review_id>`；
+     - `update`：在 `refs/ledger/open/<review_id>` 上追加交接，原子验证未终结且尖端仍为 `<parent_tip_sha>` 后推进。
+   - **内置硬约束**（若在无脚本环境下手工以 Git 底层命令执行亦须等价遵守）：
+     1. 全流程写入目标恒为 `refs/ledger/open/<review_id>`，绝不对 `refs/heads/open/*` 执行 `update` 或 `delete`；
+     2. 在独立临时索引 `GIT_INDEX_FILE` 中构建树对象，执行完毕后精确恢复调用者原有 `GIT_INDEX_FILE` 状态，并经 `diff-tree` 断言仅变更 `<handoff_path>` 单路径后才 `commit-tree`；
+     3. 统一以 `git update-ref --stdin` 单事务提交（兼容 SHA-1 / SHA-256 与 `files` / `reftable`），**仅在事务返回 0 成功发布后才删除 `<TMP_FILE>`**；任一步失败均立即中止、保留 `<TMP_FILE>` 草稿并重新从本节第 1 步核查最新状态。
 
 ---
 

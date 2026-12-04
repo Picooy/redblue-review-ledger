@@ -140,7 +140,9 @@ bash scripts/init-ledger.sh /path/to/my-app-ledger
 │   ├── review.md           # 红方审查与复审模板
 │   ├── closure.md          # 蓝方逐条闭环回应模板
 │   └── result.md           # 获批范围与验证结果的结案模板
-└── scripts/                # 账本初始化辅助脚本
+└── scripts/                # 账本初始化与原子交接辅助脚本
     ├── init-ledger.ps1     # Windows PowerShell 初始化脚本
-    └── init-ledger.sh      # macOS / Linux / Git Bash 初始化脚本
+    ├── init-ledger.sh      # macOS / Linux / Git Bash 初始化脚本
+    ├── commit-handoff.ps1  # Windows PowerShell 原子交接提交脚本（随账本复制）
+    └── commit-handoff.sh   # macOS / Linux / Git Bash 原子交接提交脚本（随账本复制）
 ```

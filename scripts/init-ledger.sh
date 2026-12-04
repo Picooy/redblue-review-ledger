@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset CDPATH
 
 if [ "$#" -ne 1 ]; then
   echo "用法: $0 <新账本目录路径>" >&2
@@ -9,8 +10,8 @@ fi
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 
 DEST="$1"
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-TEMPLATE_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd -P)"
+TEMPLATE_ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/.." >/dev/null && pwd -P)"
 
 PROTOCOL_TEMPLATE_FILES=(
   "closure.md"
@@ -20,10 +21,17 @@ PROTOCOL_TEMPLATE_FILES=(
   "review.md"
 )
 
+PROTOCOL_SCRIPT_FILES=(
+  "commit-handoff.ps1"
+  "commit-handoff.sh"
+)
+
 EXPECTED_FILES=(
   ".gitattributes"
   "README.md"
   "SKILL.md"
+  "scripts/commit-handoff.ps1"
+  "scripts/commit-handoff.sh"
   "templates/closure.md"
   "templates/ledger-readme.md"
   "templates/request.md"
@@ -40,6 +48,12 @@ done
 for tpl_name in "${PROTOCOL_TEMPLATE_FILES[@]}"; do
   if [ ! -f "$TEMPLATE_ROOT/templates/$tpl_name" ]; then
     echo "错误: 模板源目录缺少必需的协议文件，已中止初始化: $TEMPLATE_ROOT/templates/$tpl_name" >&2
+    exit 1
+  fi
+done
+for script_name in "${PROTOCOL_SCRIPT_FILES[@]}"; do
+  if [ ! -f "$TEMPLATE_ROOT/scripts/$script_name" ]; then
+    echo "错误: 模板源目录缺少必需的协议文件，已中止初始化: $TEMPLATE_ROOT/scripts/$script_name" >&2
     exit 1
   fi
 done
@@ -68,7 +82,7 @@ else
   CREATED_DIR=1
 fi
 
-DEST_ABS="$(cd -- "$DEST" && pwd -P)"
+DEST_ABS="$(CDPATH='' cd -- "$DEST" >/dev/null && pwd -P)"
 
 if ! git -C "$DEST_ABS" init -q -b main 2>/dev/null; then
   if ! git -C "$DEST_ABS" init -q; then
@@ -83,17 +97,20 @@ fi
 
 GIT_DIR_REL="$(git -C "$DEST_ABS" rev-parse --git-dir)"
 TOPLEVEL_RAW="$(git -C "$DEST_ABS" rev-parse --show-toplevel)"
-TOPLEVEL_ABS="$(cd -- "$TOPLEVEL_RAW" && pwd -P)"
+TOPLEVEL_ABS="$(CDPATH='' cd -- "$TOPLEVEL_RAW" >/dev/null && pwd -P)"
 if [ ! -f "$DEST_ABS/.git/HEAD" ] || [ "$GIT_DIR_REL" != ".git" ] || [ "$TOPLEVEL_ABS" != "$DEST_ABS" ]; then
   echo "错误: Git 独立仓库边界校验失败，已中止以保护外层仓库: $DEST_ABS" >&2
   exit 1
 fi
 
-mkdir -p -- "$DEST_ABS/templates"
+mkdir -p -- "$DEST_ABS/templates" "$DEST_ABS/scripts"
 cp -- "$TEMPLATE_ROOT/.gitattributes" "$DEST_ABS/.gitattributes"
 cp -- "$TEMPLATE_ROOT/SKILL.md" "$DEST_ABS/SKILL.md"
 for tpl_name in "${PROTOCOL_TEMPLATE_FILES[@]}"; do
   cp -- "$TEMPLATE_ROOT/templates/$tpl_name" "$DEST_ABS/templates/$tpl_name"
+done
+for script_name in "${PROTOCOL_SCRIPT_FILES[@]}"; do
+  cp -- "$TEMPLATE_ROOT/scripts/$script_name" "$DEST_ABS/scripts/$script_name"
 done
 cp -- "$TEMPLATE_ROOT/templates/ledger-readme.md" "$DEST_ABS/README.md"
 
