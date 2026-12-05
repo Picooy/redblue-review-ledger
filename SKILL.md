@@ -95,6 +95,21 @@ description: >-
 
 YAML 中所有 SHA 均填业务仓库的完整提交 SHA（`git rev-parse --verify "<rev>^{commit}"` 输出，兼容 SHA-1 与 SHA-256）。
 
+**审查级别与严重度标准**（在 `request.md` 的 `review_level` 声明并锁定整场审查，缺省默认 `standard`；中途不得变更级别，确需调整时请废弃当前审查并重新送审）：
+
+| 级别（`review_level`） | 适用场景 | 阻塞门槛（命中才打回） |
+| --- | --- | --- |
+| `demo` | 原型、实验、小工具 | 仅 **P0** |
+| `standard`（默认） | 日常功能开发 | **P0–P1** |
+| `strict` | 核心库、安全、数据迁移、基础协议 | **P0–P2** |
+
+- **严重度边界**：
+  - **P0**：数据丢失、状态不可恢复损坏、安全漏洞，或核心主流程在典型正常输入下完全无法跑通 / 静默产出错误结果；
+  - **P1**：典型正常输入可走通，但在声明场景内的常见输入变体或常规操作（如路径含空格、常见参数组合）下明确报错失败，且不损毁数据、可安全重试或规避；
+  - **P2**：极端边界条件、特定并发时序或非常规环境才触发的问题；
+  - **P3**：风格、命名或可选优化。
+- **场景优先级与次轮收敛**：只有能在 `request.md` 声明的使用场景内触发、且不依赖已排除前提的缺陷才能作为阻塞项；凡超出声明场景或依赖已排除前提的发现，**不论级别（含 `strict`）一律标 `[非阻塞建议]` 且最高定为 P2**，不得打回（红方如认为遗漏重大风险，可在结论中提示用户确认是否废弃重提以调整范围或级别）。第 2 轮起，新阻塞项仅限本轮增量改动、修复引入的回归，或既有代码里新发现的 **P0**；旧代码新挖出的非 P0 一律标 `[非阻塞建议]`。
+
 ### 3.1 蓝方发起送审（`request.md`）
 
 1. **准备工作区**：检查业务仓 `git status --porcelain --untracked-files=all`。当前干净且尖端恰好是待审版本（或在用户自建的干净 worktree 中）时直接复用；若主仓库正并行处理其他任务或审历史提交，在同级目录执行 `git worktree add -b <临时审查分支> <同级临时目录> <起点>` 隔离，并在 `request.md` 注明是复用还是新建临时 worktree / 分支。
@@ -108,31 +123,32 @@ YAML 中所有 SHA 均填业务仓库的完整提交 SHA（`git rev-parse --veri
 
    仅给分支名时以 merge-base 定起点；直接取两端会夹带旁支提交时改按离散重放；单审合并提交按选定父提交核对净变更（可用 `git cherry-pick -m <父序号>`）；从根提交起审可在独立 worktree 用空提交基线重放。校验 `base_sha != head_sha` 且 `git merge-base --is-ancestor <base_sha> <head_sha>`，并在 `head_sha` 运行构建与相关测试。
 3. **确定唯一 `<review_id>`**：核查账本所有 `refs/heads/{open,closed,abandoned}/`、`refs/ledger/open/` 及业务仓 `refs/reviews/<ledger_id>/`，避免重名或路径前缀冲突；未指定时按 `001`、`002`（或 `<简短主题>-001`）递增。
-4. **原子提交 `request.md`**：基于 `refs/heads/main:templates/request.md` 填妥内容，按 2.4 以 `create` 模式提交（路径 `request.md`，消息 `"request(<review_id>): submit for review"`）。
+4. **原子提交 `request.md`**：基于 `refs/heads/main:templates/request.md` 填妥内容（明确 `review_level` 及“使用场景与不考虑的情况”，用户未指定级别时默认 `standard`），按 2.4 以 `create` 模式提交（路径 `request.md`，消息 `"request(<review_id>): submit for review"`）。
 
 ### 3.2 红方对抗审查与复审（`rounds/NN-review.md`）
 
 1. **核对版本与隔离验证**：
    - 从 `<expected_tip_sha>:request.md`（及前序轮次）读取业务仓库、原始选择和固定 `base_sha`。第 1 轮审请求的 `head_sha`，后续轮次审最新闭环的 `head_sha`。
    - 检查工作区干净度：已在用户干净 worktree 或本场前序轮次自建的红方临时 worktree 中时直接 `git switch --detach <head_sha>`；当前工作区干净且 `HEAD == <head_sha>` 可原地验证；否则在同级目录 `git worktree add --detach <同级临时目录> <head_sha>` 隔离验证并在 `review.md` 记录该路径。若当前克隆缺少对象，先从请求指定的业务仓库获取。
-   - **硬校验**：核对 `base_sha` 与请求一致且为 `<head_sha>` 严格祖先；首轮对照原始选择与实际区间（重放提交逐项核对）；复审核对 `responds_to`、`previous_head_sha` 指向上一轮及其 `reviewed_sha`，且 `previous_head_sha` 为 `<head_sha>` 祖先。不符则记录阻塞项要求蓝方更正。
+   - **硬校验**：以 `request.md` 的 `base_sha` 与 `review_level`（缺省 `standard`）为准，确认 `base_sha` 为 `<head_sha>` 严格祖先；首轮对照原始选择与实际区间（重放提交逐项核对）；复审核对最新闭环的 `base_sha` 与请求一致、`responds_to` 与 `previous_head_sha` 指向上一轮红方审查及其 `reviewed_sha`（且该上一轮红方审查的 `review_level` 与请求一致，闭环不要求填写 `review_level`），并确认 `previous_head_sha` 为 `<head_sha>` 祖先。范围或交接不符按 P0 阻塞项要求蓝方更正。
 2. **对抗审查与独立验证**：
-   - **第 1 轮**：审查 `git log <base_sha>..<head_sha>`、`git diff <base_sha>..<head_sha>` 及完整源文件的上下游调用链。
-   - **第 N 轮（`N >= 2`）**：逐条核验上一轮未结 `R-xxx` 的修复与异议，审查本轮增量 `git diff <previous_head_sha>..<head_sha>`，并复核全量 `git diff <base_sha> <head_sha>`。
-   - **攻击维度**：逻辑错误、边界条件与空值/异常处理、状态一致性与并发竞态、接口兼容性与回归、安全漏洞、关键路径测试缺失。
+   - **第 1 轮**：结合 `request.md` 的 `review_level` 与使用场景，审查 `git log <base_sha>..<head_sha>`、`git diff <base_sha>..<head_sha>` 及完整源文件的上下游调用链。
+   - **第 N 轮（`N >= 2`）**：逐条核验上一轮未结 `R-xxx` 的修复与异议，审查本轮增量 `git diff <previous_head_sha>..<head_sha>`，并复核全量 `git diff <base_sha> <head_sha>`（遵守第 3 节次轮收敛规则）。
+   - **攻击维度**：逻辑错误、边界条件与空值/异常处理、状态一致性与并发竞态、接口兼容性与回归、安全漏洞、关键路径测试缺失（按声明场景与级别聚焦，不为超出前提的极端假设强行打回）。
    - **独立验证**：在 `<head_sha>` 工作区亲自运行测试、构建或最小复现（遵守 1.3 红方只读铁律）。
-3. **编号与准出（`verdict`）**：
-   - 缺陷按跨轮次固定递增编号 `R-001`、`R-002`……不重用旧号；每条新发现须写明**文件与行号、触发条件/输入、实际影响**，拒绝臆测。
+3. **编号、定级与准出（`verdict`）**：
+   - 缺陷按跨轮次固定递增编号 `R-001`、`R-002`……不重用旧号；每条新发现须标明级别（`P0`–`P3`）并写明**文件与行号、触发条件/输入、实际影响**，拒绝臆测。
    - 复审旧条目时在编号后标注 `[已解决]`、`[接受异议]` 或 `[未解决]`（附原因）；同一异议连续两轮僵持时，在结论中提示交由人类用户裁决。
-   - 存在未解决阻塞问题或必要验证缺失填 `changes_requested`；范围已验证且阻塞项全部闭环填 `approved`（纯主观优化单独标注 `[非阻塞建议]`）。
-4. **原子提交 `rounds/NN-review.md`**：基于模板填写 `reviewed_sha`（实际审查的完整 SHA）及审查正文，按 2.4 以 `update` 模式提交（路径 `rounds/NN-review.md`，消息 `"review(<review_id>): round NN (<verdict>)"`）。
+   - 低于本场 `review_level` 阻塞门槛的发现一律标注 `[非阻塞建议]`，不影响 `verdict`。存在命中当前门槛的未解决阻塞项或必要验证缺失时填 `changes_requested`；范围已验证且命中门槛的阻塞项全部闭环时填 `approved`。
+4. **原子提交 `rounds/NN-review.md`**：基于模板填写 `review_level`、`reviewed_sha`（实际审查的完整 SHA）及审查正文，按 2.4 以 `update` 模式提交（路径 `rounds/NN-review.md`，消息 `"review(<review_id>): round NN (<verdict>)"`）。
 
 ### 3.3 蓝方闭环回应（`rounds/NN-closure.md`）
 
 1. 在请求或最近闭环指定的修复分支/worktree 从上一轮 `reviewed_sha` 追加修复提交（中断恢复时核对并复用已有提交；若分支已夹带无关提交或改写历史，从上一轮 `reviewed_sha` 另开修复分支并在正文注明）。保留逐轮提交，amend / squash / rebase 留待结案后处理。
 2. 逐条回应最新 `rounds/NN-review.md` 中所有未结的 `R-xxx`：
-   - **`[已修复]`**：修改代码、补充测试并验证通过后提交，记录修复提交的完整 SHA 与改动说明。
-   - **`[有异议]`**：给出具体代码证据、设计约束或测试结果；本轮全为异议且无代码改动时 `head_sha` 保持与 `previous_head_sha` 相同。
+   - **`[已修复]`**：修改代码、补充测试并验证通过后提交，记录修复提交的完整 SHA 与改动说明（修复力度匹配 `review_level`，如 `demo` 下 P0 优先最小修复或文档声明限制，避免过度防御）。
+   - **`[有异议]`**：认为问题不成立、定级过高或超出声明场景时，给出具体代码证据、设计约束或测试结果；本轮全为异议且无代码改动时 `head_sha` 保持与 `previous_head_sha` 相同。
+   - **`[按级别不修]`**：仅用于回应 `[非阻塞建议]`（红方不得以此打回）。
 3. YAML 头部：`previous_head_sha` 填本轮所回应 `review.md` 的 `reviewed_sha`，`head_sha` 填最新完整 SHA，`base_sha` 始终沿用请求基线。
 4. 按 2.4 以 `update` 模式提交 `rounds/NN-closure.md`（消息 `"closure(<review_id>): round NN"`）。
 
@@ -140,7 +156,7 @@ YAML 中所有 SHA 均填业务仓库的完整提交 SHA（`git rev-parse --veri
 
 1. **终态核查与获批范围核对**：
    - 若 `refs/heads/abandoned/<review_id>` 已存在，立即停下报告终态冲突；若 `refs/heads/closed/<review_id>` 已存在且 `result.md` 有效，视为归档已完成，核对保活引用后直接进入第 4 步。
-   - 核对批准记录 `verdict: approved`、`base_sha` 与请求一致、`reviewed_sha` 等于送审该轮的 `head_sha`，且业务仓中 `base_sha` → `initial_head_sha` → `reviewed_sha` 存在并满足祖先顺序。始终按记录中的获批 SHA 结案。
+   - 核对批准记录 `verdict: approved`、`base_sha` 与 `review_level`（缺省 `standard`）均与请求一致、`reviewed_sha` 等于送审该轮的 `head_sha`，且业务仓中 `base_sha` → `initial_head_sha` → `reviewed_sha` 存在并满足祖先顺序。始终按记录中的获批 SHA 结案。
 2. **在业务仓库锁定保活引用**：
    - 读取账本 `review.ledgerId`（旧账本缺失时生成 12 位小写十六进制随机串持久化到本地配置），保活引用记为 `<archive_ref> = refs/reviews/<ledger_id>/<review_id>`。
    - 若 `<archive_ref>` 尚不存在，用 `git -C "<REPO_DIR>" update-ref --stdin` 执行仅创建事务 `create <archive_ref> <reviewed_sha>`（输入为无 BOM UTF-8 LF，兼容 SHA-1 / SHA-256）；若已存在且指向 `<reviewed_sha>` 视为幂等重试通过；若指向不同 SHA，**严禁覆盖**，停下报告冲突。
