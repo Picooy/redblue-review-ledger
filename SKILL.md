@@ -6,7 +6,7 @@ description: >-
 
 # 红蓝对抗代码审查与交接规范
 
-红蓝两个独立会话通过同一个本地账本轮流交接。业务仓库保存待审提交和逐轮修复；账本仓库用专用引用 `refs/ledger/open/<review_id>` 记录进行中的审查，每次交接提交一份 Markdown 记录，结案或废弃后以不可变分支 `closed/<review_id>` / `abandoned/<review_id>` 归档保存。
+红蓝两个独立会话通过同一个本地账本轮流交接。业务仓库保存待审提交和逐轮修复；账本仓库用独立分支 `open/<review_id>` 记录进行中的审查，每次交接提交一份 Markdown 记录，结案或废弃后以不可变分支 `closed/<review_id>` / `abandoned/<review_id>` 归档保存。
 
 ---
 
@@ -48,14 +48,14 @@ description: >-
 
 1. **枚举活跃的开放审查**：
    ```bash
-   git -C "<LEDGER_DIR>" for-each-ref --format='%(refname)' 'refs/ledger/open/' 'refs/heads/open/' 'refs/heads/closed/' 'refs/heads/abandoned/'
+   git -C "<LEDGER_DIR>" for-each-ref --format='%(refname)' 'refs/heads/open/' 'refs/heads/closed/' 'refs/heads/abandoned/' 'refs/ledger/open/'
    ```
-   - 去掉前缀即 `<review_id>`（兼容嵌套名称）。已存在 `closed/<id>` 或 `abandoned/<id>` 的均视为已终结。
-   - 活跃引用优先取 `refs/ledger/open/<id>`；仅当它与终态分支均不存在时，才承接旧版 `refs/heads/open/<id>`（绝不改删旧分支）。
+   - 去掉前缀即 `<review_id>`（兼容嵌套名称）。已存在 `closed/<id>` 或 `abandoned/<id>` 的视为已终结；未终结的 `refs/heads/open/<id>` 即活跃审查。
+   - **旧版账本升级约束**：从旧版 `refs/ledger/open/` 协议升级时，须先更新账本 `main` 的 `SKILL.md`、`templates/ledger-readme.md` 与 `scripts/commit-handoff.*` 并确保红蓝双方使用同一版本后再发起或继续审查（`commit-handoff.*` 检测到账本 `main` 仍为旧协议入口时会自动中止）。若发现活跃 `refs/ledger/open/<id>`，先按旧协议结案/废弃，或经用户确认后一次性原子迁移到 `refs/heads/open/<id>`（确认 `open/<id>` 未被检出，仅存在旧引用时执行 `verify closed/abandoned` + `create refs/heads/open/<id> <new_sha>` + `delete refs/ledger/open/<id> <new_sha>`；若因混用旧版导致同 ID 同时存在旧尖端 `refs/heads/open/<id>`（`<old_sha>`）与更新的 `refs/ledger/open/<id>`（`<new_sha>`），先确认 `<old_sha>` 是 `<new_sha>` 的祖先，再将 `create` 换为 `update refs/heads/open/<id> <new_sha> <old_sha>` 合并收口），严禁同 ID 重复新建。
    - 存在多条活跃审查且用户未指定 `review_id` 时先询问；无活跃审查且为发起送审时转 3.1。
 2. **锁定尖端并读取已提交快照**：
    ```bash
-   git -C "<LEDGER_DIR>" rev-parse --verify "<open_ref>^{commit}"                       # 记作 <expected_tip_sha>
+   git -C "<LEDGER_DIR>" rev-parse --verify "refs/heads/open/<review_id>^{commit}"      # 记作 <expected_tip_sha>
    git -C "<LEDGER_DIR>" diff-tree --no-commit-id --name-only -r "<expected_tip_sha>"   # 确认最新交接路径（勿按文件名猜测）
    git -C "<LEDGER_DIR>" show "<expected_tip_sha>:request.md"
    git -C "<LEDGER_DIR>" show "<expected_tip_sha>:<latest_handoff_path>"
@@ -64,7 +64,7 @@ description: >-
 
    | 当前状态 | 应执行角色与动作 |
    | --- | --- |
-   | 无活跃开放审查（发起送审） | **蓝方**：基于 `refs/heads/main` 创建 `refs/ledger/open/<review_id>` 并提交 `request.md` |
+   | 无活跃开放审查（发起送审） | **蓝方**：基于 `refs/heads/main` 创建 `open/<review_id>` 并提交 `request.md` |
    | `stage: request` | **红方**：第 1 轮审查，提交 `rounds/01-review.md` |
    | `stage: review` 且 `verdict: changes_requested` | **蓝方**：修复问题或提出异议，提交同轮 `rounds/NN-closure.md` |
    | `stage: closure` | **红方**：复审闭环与增量改动，提交下一轮 `rounds/(NN+1)-review.md` |
@@ -73,21 +73,21 @@ description: >-
 
    - 若本角色当前步骤已提交则直接汇报最新状态（幂等）；若当前应由另一方执行则停下说明。
 4. **原子写入交接文件（统一调用交接脚本）**：
-   通过 `git -C "<LEDGER_DIR>" show "<parent_tip_sha>:templates/<模板名>"` 读取模板，在账本目录外部的临时文件 `<TMP_FILE>` 写好内容后调用 `<LEDGER_DIR>/scripts/commit-handoff.*`（旧账本缺失该脚本时改调 `<SKILL_DIR>/scripts/commit-handoff.*`）：
+   通过 `git -C "<LEDGER_DIR>" show "<parent_tip_sha>:templates/<模板名>"` 读取模板，在账本目录外部的临时文件 `<TMP_FILE>` 写好内容后，**优先调用与当前所读 `SKILL.md` 同目录的 `<SKILL_DIR>/scripts/commit-handoff.*`**（避免升级全局 Skill 后误调旧账本内不兼容的旧版脚本；零安装直读账本内 `SKILL.md` 时 `<SKILL_DIR>` 即 `<LEDGER_DIR>`）：
    - Windows：
      ```powershell
-     powershell -NoProfile -ExecutionPolicy Bypass -File "<LEDGER_DIR>/scripts/commit-handoff.ps1" `
-       -LedgerDir "<LEDGER_DIR>" -Mode "<create|promote|update>" -ReviewId "<review_id>" `
+     powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/scripts/commit-handoff.ps1" `
+       -LedgerDir "<LEDGER_DIR>" -Mode "<create|update>" -ReviewId "<review_id>" `
        -ParentSha "<parent_tip_sha>" -HandoffPath "<handoff_path>" -InputFile "<TMP_FILE>" -Message "<commit_msg>"
      ```
    - macOS / Linux / Git Bash：
      ```bash
-     bash "<LEDGER_DIR>/scripts/commit-handoff.sh" \
-       --ledger "<LEDGER_DIR>" --mode "<create|promote|update>" --review-id "<review_id>" \
+     bash "<SKILL_DIR>/scripts/commit-handoff.sh" \
+       --ledger "<LEDGER_DIR>" --mode "<create|update>" --review-id "<review_id>" \
        --parent-sha "<parent_tip_sha>" --path "<handoff_path>" --file "<TMP_FILE>" --message "<commit_msg>"
      ```
-   - **模式选择**：`create`（新建审查，`<parent_tip_sha>` 取 `refs/heads/main^{commit}`）；`update`（在 `refs/ledger/open/<review_id>` 追加）；`promote`（首次承接旧版 `refs/heads/open/<review_id>`，保持旧分支只读不动并原子创建 `refs/ledger/open/<review_id>`）。
-   - 脚本成功后会自动删除 `<TMP_FILE>`；若因并发变更失败，保留 `<TMP_FILE>` 并回到本节第 1 步重查状态。
+   - **模式选择**：`create`（新建 `open/<review_id>`，`<parent_tip_sha>` 取 `refs/heads/main^{commit}`）；`update`（推进 `open/<review_id>`）。
+   - 脚本写入前会自动校验 `open/<review_id>` 未被任何账本 worktree 检出（若人工切到该分支查看，切回 `main` 后重试），成功后自动删除 `<TMP_FILE>`；若因并发变更失败，保留 `<TMP_FILE>` 并回到本节第 1 步重查状态。
 
 ---
 
@@ -107,7 +107,7 @@ YAML 中所有 SHA 均填业务仓库的完整提交 SHA（`git rev-parse --veri
    | 离散提交 | 从约定基线（通常为首个所选提交的父提交）新建审查分支，按依赖顺序逐个 cherry-pick，以重放后尖端为 `head_sha`，正文逐项列出原 SHA → 重放 SHA；遇冲突或缺失依赖先明确处理方式。 |
 
    仅给分支名时以 merge-base 定起点；直接取两端会夹带旁支提交时改按离散重放；单审合并提交按选定父提交核对净变更（可用 `git cherry-pick -m <父序号>`）；从根提交起审可在独立 worktree 用空提交基线重放。校验 `base_sha != head_sha` 且 `git merge-base --is-ancestor <base_sha> <head_sha>`，并在 `head_sha` 运行构建与相关测试。
-3. **确定唯一 `<review_id>`**：核查账本所有 `refs/ledger/open/`、`refs/heads/{open,closed,abandoned}/` 及业务仓 `refs/reviews/<ledger_id>/`，避免重名或路径前缀冲突；未指定时按 `001`、`002`（或 `<简短主题>-001`）递增。
+3. **确定唯一 `<review_id>`**：核查账本所有 `refs/heads/{open,closed,abandoned}/`、`refs/ledger/open/` 及业务仓 `refs/reviews/<ledger_id>/`，避免重名或路径前缀冲突；未指定时按 `001`、`002`（或 `<简短主题>-001`）递增。
 4. **原子提交 `request.md`**：基于 `refs/heads/main:templates/request.md` 填妥内容，按 2.4 以 `create` 模式提交（路径 `request.md`，消息 `"request(<review_id>): submit for review"`）。
 
 ### 3.2 红方对抗审查与复审（`rounds/NN-review.md`）
@@ -125,7 +125,7 @@ YAML 中所有 SHA 均填业务仓库的完整提交 SHA（`git rev-parse --veri
    - 缺陷按跨轮次固定递增编号 `R-001`、`R-002`……不重用旧号；每条新发现须写明**文件与行号、触发条件/输入、实际影响**，拒绝臆测。
    - 复审旧条目时在编号后标注 `[已解决]`、`[接受异议]` 或 `[未解决]`（附原因）；同一异议连续两轮僵持时，在结论中提示交由人类用户裁决。
    - 存在未解决阻塞问题或必要验证缺失填 `changes_requested`；范围已验证且阻塞项全部闭环填 `approved`（纯主观优化单独标注 `[非阻塞建议]`）。
-4. **原子提交 `rounds/NN-review.md`**：基于模板填写 `reviewed_sha`（实际审查的完整 SHA）及审查正文，按 2.4 提交（路径 `rounds/NN-review.md`，消息 `"review(<review_id>): round NN (<verdict>)"`；新引用用 `update`，首次承接旧版 `refs/heads/open/` 用 `promote`）。
+4. **原子提交 `rounds/NN-review.md`**：基于模板填写 `reviewed_sha`（实际审查的完整 SHA）及审查正文，按 2.4 以 `update` 模式提交（路径 `rounds/NN-review.md`，消息 `"review(<review_id>): round NN (<verdict>)"`）。
 
 ### 3.3 蓝方闭环回应（`rounds/NN-closure.md`）
 
@@ -134,7 +134,7 @@ YAML 中所有 SHA 均填业务仓库的完整提交 SHA（`git rev-parse --veri
    - **`[已修复]`**：修改代码、补充测试并验证通过后提交，记录修复提交的完整 SHA 与改动说明。
    - **`[有异议]`**：给出具体代码证据、设计约束或测试结果；本轮全为异议且无代码改动时 `head_sha` 保持与 `previous_head_sha` 相同。
 3. YAML 头部：`previous_head_sha` 填本轮所回应 `review.md` 的 `reviewed_sha`，`head_sha` 填最新完整 SHA，`base_sha` 始终沿用请求基线。
-4. 按 2.4 提交 `rounds/NN-closure.md`（消息 `"closure(<review_id>): round NN"`；新引用用 `update`，首次承接旧版用 `promote`）。
+4. 按 2.4 以 `update` 模式提交 `rounds/NN-closure.md`（消息 `"closure(<review_id>): round NN"`）。
 
 ### 3.4 蓝方结案与归档（`result.md` → `closed/<review_id>`）
 
@@ -145,14 +145,13 @@ YAML 中所有 SHA 均填业务仓库的完整提交 SHA（`git rev-parse --veri
    - 读取账本 `review.ledgerId`（旧账本缺失时生成 12 位小写十六进制随机串持久化到本地配置），保活引用记为 `<archive_ref> = refs/reviews/<ledger_id>/<review_id>`。
    - 若 `<archive_ref>` 尚不存在，用 `git -C "<REPO_DIR>" update-ref --stdin` 执行仅创建事务 `create <archive_ref> <reviewed_sha>`（输入为无 BOM UTF-8 LF，兼容 SHA-1 / SHA-256）；若已存在且指向 `<reviewed_sha>` 视为幂等重试通过；若指向不同 SHA，**严禁覆盖**，停下报告冲突。
 3. **提交 `result.md` 并单事务归档到 `closed/<review_id>`**：
-   - 若尚未提交 `result.md`，填妥模板（若 `initial_head_sha` 与 `reviewed_sha` 无差异注明“无修复差异”）并按 2.4 提交到 `refs/ledger/open/<review_id>`（路径 `result.md`，消息 `"result(<review_id>): record approved revision"`；新引用用 `update`，首次承接旧版用 `promote`），记新提交为 `<result_commit_sha>`。
-   - 在单次 `git -C "<LEDGER_DIR>" update-ref --stdin` 事务中互斥校验并归档：
+   - 若尚未提交 `result.md`，填妥模板（若 `initial_head_sha` 与 `reviewed_sha` 无差异注明“无修复差异”）并按 2.4 以 `update` 模式提交到 `open/<review_id>`（路径 `result.md`，消息 `"result(<review_id>): record approved revision"`），记新提交为 `<result_commit_sha>`。
+   - 归档前运行 `git -C "<LEDGER_DIR>" worktree list --porcelain` 确认 `refs/heads/open/<review_id>` 未被任何账本 worktree 检出（若正检出，先切回 `main` 或提示用户处理），随后在单次 `git -C "<LEDGER_DIR>" update-ref --stdin` 事务中互斥校验并归档：
      ```text
      verify refs/heads/abandoned/<review_id>
      create refs/heads/closed/<review_id> <result_commit_sha>
-     delete refs/ledger/open/<review_id> <result_commit_sha>
+     delete refs/heads/open/<review_id> <result_commit_sha>
      ```
-     （若为旧版 `refs/heads/open/<review_id>` 上的 `stage: result` 恢复，保留 `verify refs/heads/abandoned/<review_id>` 与 `create`，将 `delete` 换为 `verify refs/ledger/open/<review_id>` 与 `verify refs/heads/open/<review_id> <result_commit_sha>`，不删旧分支。）
 4. **临时 worktree 与临时分支清理原则**：
    - **严禁触碰用户原有仓库目录与用户自建 worktree**；本场创建的业务 `<临时审查分支>` 默认保留，由用户在处置完获批结果后自行清理。
    - 仅在确认是本场新建的临时 worktree、执行 `git -C "<临时目录>" status --porcelain --untracked-files=all --ignored` 输出完全为空（同时排除未提交改动、未跟踪文件与 `.env` 等被忽略文件），且其 `HEAD` 提交已被 `<archive_ref>` 或其他持久引用覆盖时，才执行不带 `--force` 的 `git -C "<REPO_DIR>" worktree remove "<临时目录>"`；凡输出非空或拿不准的情况一律保留并提示用户处理。
@@ -176,11 +175,10 @@ YAML 中所有 SHA 均填业务仓库的完整提交 SHA（`git rev-parse --veri
 
 1. **终态核查与单事务废弃归档**：
    - 若 `refs/heads/closed/<review_id>` 已存在，报告终态冲突并停止；若 `refs/heads/abandoned/<review_id>` 已存在，直接进入第 2 步。
-   - 按第 2 节锁定当前活跃尖端 `<expected_tip_sha>`，在单次 `git -C "<LEDGER_DIR>" update-ref --stdin` 事务中归档：
+   - 按第 2 节锁定当前活跃尖端 `<expected_tip_sha>`，运行 `git -C "<LEDGER_DIR>" worktree list --porcelain` 确认 `refs/heads/open/<review_id>` 未被任何账本 worktree 检出（若正检出，先切回 `main` 或提示用户处理），随后在单次 `git -C "<LEDGER_DIR>" update-ref --stdin` 事务中归档：
      ```text
      verify refs/heads/closed/<review_id>
      create refs/heads/abandoned/<review_id> <expected_tip_sha>
-     delete refs/ledger/open/<review_id> <expected_tip_sha>
+     delete refs/heads/open/<review_id> <expected_tip_sha>
      ```
-     （若为旧版 `refs/heads/open/<review_id>`，保留 `verify refs/heads/closed/<review_id>` 与 `create`，将 `delete` 换为 `verify refs/ledger/open/<review_id>` 与 `verify refs/heads/open/<review_id> <expected_tip_sha>`，不删旧分支。）
 2. **临时资源清理**：严格沿用 **3.4 第 4 步**原则——保留业务仓临时审查分支与用户原有目录；本场新建的临时 worktree 仅在 `git -C "<临时目录>" status --porcelain --untracked-files=all --ignored` 输出完全为空且无未保存独有提交时，才用不带 `--force` 的 `git worktree remove` 移除，否则保留并提示用户手动处理。

@@ -7,7 +7,7 @@ usage() {
 用法:
   commit-handoff.sh \
     --ledger <LEDGER_DIR> \
-    --mode <create|promote|update> \
+    --mode <create|update> \
     --review-id <REVIEW_ID> \
     --parent-sha <PARENT_SHA> \
     --path <HANDOFF_REL_PATH> \
@@ -46,9 +46,9 @@ if [ -z "$LEDGER_DIR" ] || [ -z "$MODE" ] || [ -z "$REVIEW_ID" ] || [ -z "$PAREN
 fi
 
 case "$MODE" in
-  create|promote|update) ;;
+  create|update) ;;
   *)
-    echo "错误: 无效的 --mode 参数（仅允许 create|promote|update）: $MODE" >&2
+    echo "错误: 无效的 --mode 参数（仅允许 create|update）: $MODE" >&2
     exit 1
     ;;
 esac
@@ -98,8 +98,16 @@ if [ "$TOPLEVEL_ABS" != "$LEDGER_ABS" ]; then
   exit 1
 fi
 
-if ! git -C "$LEDGER_ABS" check-ref-format "refs/ledger/open/$REVIEW_ID"; then
-  echo "错误: 非法的审查 ID（无法构成有效 Git 引用名）: $REVIEW_ID" >&2
+TARGET_REF="refs/heads/open/$REVIEW_ID"
+if ! git -C "$LEDGER_ABS" check-ref-format "$TARGET_REF"; then
+  echo "错误: 非法的审查 ID（无法构成有效 Git 分支名）: $REVIEW_ID" >&2
+  exit 1
+fi
+
+if (git -C "$LEDGER_ABS" show refs/heads/main:SKILL.md 2>/dev/null | grep -E '(create|update) refs/ledger/open/|refs/ledger/open/<review[_]id>' >/dev/null) \
+  || (git -C "$LEDGER_ABS" show refs/heads/main:scripts/commit-handoff.ps1 2>/dev/null | grep -E '(create|update) refs/ledger/open/' >/dev/null) \
+  || (git -C "$LEDGER_ABS" show refs/heads/main:scripts/commit-handoff.sh 2>/dev/null | grep -E '(create|update) refs/ledger/open/' >/dev/null); then
+  echo "错误: 账本主分支 main 仍为旧版 refs/ledger/open/ 协议入口，为防止红蓝双方协议错配，请先更新账本 main 的 SKILL.md、templates/ledger-readme.md 与 scripts/commit-handoff.*（并确保红蓝双方均已升级）后再继续，已保留草稿并中止" >&2
   exit 1
 fi
 
@@ -135,18 +143,32 @@ fi
 
 NEW_COMMIT="$(git -C "$LEDGER_ABS" commit-tree "$TREE_SHA" -p "$RESOLVED_PARENT" -m "$COMMIT_MSG")"
 
+WT_LIST="$(git -C "$LEDGER_ABS" -c core.quotepath=false worktree list --porcelain)"
+CURRENT_WT=""
+while IFS= read -r line; do
+  line="${line%$'\r'}"
+  case "$line" in
+    "worktree "*)
+      CURRENT_WT="${line#worktree }"
+      ;;
+    "")
+      CURRENT_WT=""
+      ;;
+    "branch $TARGET_REF")
+      echo "错误: 账本分支 open/$REVIEW_ID 当前正在 worktree [${CURRENT_WT}] 中检出，请先切回 main 或分离头指针后重试，已保留草稿并中止" >&2
+      exit 1
+      ;;
+  esac
+done <<< "$WT_LIST"
+
 case "$MODE" in
   create)
-    printf 'verify refs/heads/closed/%s\nverify refs/heads/abandoned/%s\nverify refs/heads/open/%s\ncreate refs/ledger/open/%s %s\n' \
-      "$REVIEW_ID" "$REVIEW_ID" "$REVIEW_ID" "$REVIEW_ID" "$NEW_COMMIT" | git -C "$LEDGER_ABS" update-ref --stdin
-    ;;
-  promote)
-    printf 'verify refs/heads/closed/%s\nverify refs/heads/abandoned/%s\nverify refs/heads/open/%s %s\ncreate refs/ledger/open/%s %s\n' \
-      "$REVIEW_ID" "$REVIEW_ID" "$REVIEW_ID" "$RESOLVED_PARENT" "$REVIEW_ID" "$NEW_COMMIT" | git -C "$LEDGER_ABS" update-ref --stdin
+    printf 'verify refs/heads/closed/%s\nverify refs/heads/abandoned/%s\nverify refs/ledger/open/%s\ncreate %s %s\n' \
+      "$REVIEW_ID" "$REVIEW_ID" "$REVIEW_ID" "$TARGET_REF" "$NEW_COMMIT" | git -C "$LEDGER_ABS" update-ref --stdin
     ;;
   update)
-    printf 'verify refs/heads/closed/%s\nverify refs/heads/abandoned/%s\nupdate refs/ledger/open/%s %s %s\n' \
-      "$REVIEW_ID" "$REVIEW_ID" "$REVIEW_ID" "$NEW_COMMIT" "$RESOLVED_PARENT" | git -C "$LEDGER_ABS" update-ref --stdin
+    printf 'verify refs/heads/closed/%s\nverify refs/heads/abandoned/%s\nverify refs/ledger/open/%s\nupdate %s %s %s\n' \
+      "$REVIEW_ID" "$REVIEW_ID" "$REVIEW_ID" "$TARGET_REF" "$NEW_COMMIT" "$RESOLVED_PARENT" | git -C "$LEDGER_ABS" update-ref --stdin
     ;;
 esac
 

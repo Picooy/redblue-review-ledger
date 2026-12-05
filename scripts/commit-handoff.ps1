@@ -4,7 +4,7 @@ param(
     [string]$LedgerDir,
 
     [Parameter(Mandatory = $true)]
-    [ValidateSet('create', 'promote', 'update')]
+    [ValidateSet('create', 'update')]
     [string]$Mode,
 
     [Parameter(Mandatory = $true)]
@@ -135,9 +135,22 @@ try {
         throw "账本路径与 Git 实际顶层目录不匹配（期望: $ExpectedRoot，实际: $ActualRoot），已保留草稿并中止"
     }
 
-    $RefCheckRes = Invoke-GitUtf8 -WorkingDirectory $ResolvedLedger -Arguments @('check-ref-format', "refs/ledger/open/$ReviewId")
+    $TargetRef = "refs/heads/open/$ReviewId"
+    $RefCheckRes = Invoke-GitUtf8 -WorkingDirectory $ResolvedLedger -Arguments @('check-ref-format', $TargetRef)
     if ($RefCheckRes.ExitCode -ne 0) {
-        throw "非法的审查 ID（无法构成有效 Git 引用名）: $ReviewId"
+        throw "非法的审查 ID（无法构成有效 Git 分支名）: $ReviewId"
+    }
+
+    $LegacySkillRes = Invoke-GitUtf8 -WorkingDirectory $ResolvedLedger -Arguments @('show', 'refs/heads/main:SKILL.md')
+    $LegacyPs1Res = Invoke-GitUtf8 -WorkingDirectory $ResolvedLedger -Arguments @('show', 'refs/heads/main:scripts/commit-handoff.ps1')
+    $LegacyShRes = Invoke-GitUtf8 -WorkingDirectory $ResolvedLedger -Arguments @('show', 'refs/heads/main:scripts/commit-handoff.sh')
+    $IsLegacyMain = (
+        (($LegacySkillRes.ExitCode -eq 0) -and ($LegacySkillRes.StdOut -match '(create|update) refs/ledger/open/|refs/ledger/open/<review[_]id>')) -or
+        (($LegacyPs1Res.ExitCode -eq 0) -and ($LegacyPs1Res.StdOut -match '(create|update) refs/ledger/open/')) -or
+        (($LegacyShRes.ExitCode -eq 0) -and ($LegacyShRes.StdOut -match '(create|update) refs/ledger/open/'))
+    )
+    if ($IsLegacyMain) {
+        throw "账本主分支 main 仍为旧版 refs/ledger/open/ 协议入口，为防止红蓝双方协议错配，请先更新账本 main 的 SKILL.md、templates/ledger-readme.md 与 scripts/commit-handoff.*（并确保红蓝双方均已升级）后再继续，已保留草稿并中止"
     }
 
     $ParentRes = Invoke-GitUtf8 -WorkingDirectory $ResolvedLedger -Arguments @('rev-parse', '--verify', "${ParentSha}^{commit}")
@@ -195,17 +208,29 @@ try {
 
     switch ($Mode) {
         'create' {
-            $RefActionLines = "verify refs/heads/open/$ReviewId`ncreate refs/ledger/open/$ReviewId $NewCommit"
-        }
-        'promote' {
-            $RefActionLines = "verify refs/heads/open/$ReviewId $ResolvedParent`ncreate refs/ledger/open/$ReviewId $NewCommit"
+            $RefActionLines = "create $TargetRef $NewCommit"
         }
         'update' {
-            $RefActionLines = "update refs/ledger/open/$ReviewId $NewCommit $ResolvedParent"
+            $RefActionLines = "update $TargetRef $NewCommit $ResolvedParent"
         }
     }
 
-    $TxText = "verify refs/heads/closed/$ReviewId`nverify refs/heads/abandoned/$ReviewId`n$RefActionLines`n"
+    $WtListRes = Invoke-GitUtf8 -WorkingDirectory $ResolvedLedger -Arguments @('-c', 'core.quotepath=false', 'worktree', 'list', '--porcelain')
+    if ($WtListRes.ExitCode -ne 0) {
+        throw "无法检查账本 worktree 检出状态，已保留草稿并中止 ($($WtListRes.StdErr.Trim()))"
+    }
+    $CurrentWtPath = ''
+    foreach ($Line in ($WtListRes.StdOut -split "`r?`n")) {
+        if ($Line.StartsWith('worktree ')) {
+            $CurrentWtPath = $Line.Substring(9)
+        } elseif ($Line.Length -eq 0) {
+            $CurrentWtPath = ''
+        } elseif ($Line -ceq "branch $TargetRef") {
+            throw "账本分支 open/$ReviewId 当前正在 worktree [$CurrentWtPath] 中检出，请先切回 main 或分离头指针后重试，已保留草稿并中止"
+        }
+    }
+
+    $TxText = "verify refs/heads/closed/$ReviewId`nverify refs/heads/abandoned/$ReviewId`nverify refs/ledger/open/$ReviewId`n$RefActionLines`n"
     $TxRes = Invoke-GitUtf8 -WorkingDirectory $ResolvedLedger -Arguments @('update-ref', '--stdin') -StdInUtf8 $TxText
     if ($TxRes.ExitCode -ne 0) {
         throw "账本引用事务提交失败（ExitCode=$($TxRes.ExitCode): $($TxRes.StdErr.Trim())），已保留草稿并中止"
