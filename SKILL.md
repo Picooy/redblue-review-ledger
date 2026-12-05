@@ -155,7 +155,7 @@ YAML 中所有 SHA 均填业务仓库的完整提交 SHA（`git rev-parse --veri
      （若为旧版 `refs/heads/open/<review_id>` 上的 `stage: result` 恢复，保留 `verify refs/heads/abandoned/<review_id>` 与 `create`，将 `delete` 换为 `verify refs/ledger/open/<review_id>` 与 `verify refs/heads/open/<review_id> <result_commit_sha>`，不删旧分支。）
 4. **临时 worktree 与临时分支清理原则**：
    - **严禁触碰用户原有仓库目录与用户自建 worktree**；本场创建的业务 `<临时审查分支>` 默认保留，由用户在处置完获批结果后自行清理。
-   - 仅在确认是本场新建的临时 worktree、工作区完全干净（无未提交改动及未保存本地文件/缓存）且其 `HEAD` 提交已被 `<archive_ref>` 或其他持久引用覆盖时，执行不带 `--force` 的 `git -C "<REPO_DIR>" worktree remove "<临时目录>"`；凡有本地改动、缓存或拿不准的情况一律保留并提示用户处理。
+   - 仅在确认是本场新建的临时 worktree、执行 `git -C "<临时目录>" status --porcelain --untracked-files=all --ignored` 输出完全为空（同时排除未提交改动、未跟踪文件与 `.env` 等被忽略文件），且其 `HEAD` 提交已被 `<archive_ref>` 或其他持久引用覆盖时，才执行不带 `--force` 的 `git -C "<REPO_DIR>" worktree remove "<临时目录>"`；凡输出非空或拿不准的情况一律保留并提示用户处理。
 
 ### 3.5 归档后的处置
 
@@ -183,4 +183,4 @@ YAML 中所有 SHA 均填业务仓库的完整提交 SHA（`git rev-parse --veri
      delete refs/ledger/open/<review_id> <expected_tip_sha>
      ```
      （若为旧版 `refs/heads/open/<review_id>`，保留 `verify refs/heads/closed/<review_id>` 与 `create`，将 `delete` 换为 `verify refs/ledger/open/<review_id>` 与 `verify refs/heads/open/<review_id> <expected_tip_sha>`，不删旧分支。）
-2. **临时资源清理**：沿用 **3.4 第 4 步**原则——保留业务仓临时审查分支与用户原有目录；本场新建的临时 worktree 仅在确认干净且无未保存独有提交时用不带 `--force` 的 `git worktree remove` 移除，否则保留并提示用户手动处理。
+2. **临时资源清理**：严格沿用 **3.4 第 4 步**原则——保留业务仓临时审查分支与用户原有目录；本场新建的临时 worktree 仅在 `git -C "<临时目录>" status --porcelain --untracked-files=all --ignored` 输出完全为空且无未保存独有提交时，才用不带 `--force` 的 `git worktree remove` 移除，否则保留并提示用户手动处理。
