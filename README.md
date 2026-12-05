@@ -46,9 +46,9 @@ workspace/
 <details>
 <summary>附：各工具全局 Skill 目录参考（手动放置可选）</summary>
 
-- **Codex**：`~/.codex/skills/red-blue-review`
-- **Gemini CLI**：`~/.gemini/skills/red-blue-review`
-- **Antigravity**：`~/.gemini/config/skills/red-blue-review`
+- **Codex**：`~/.codex/skills/redblue-review-ledger`
+- **Gemini CLI**：`~/.gemini/skills/redblue-review-ledger`
+- **Antigravity**：`~/.gemini/config/skills/redblue-review-ledger`
 
 </details>
 

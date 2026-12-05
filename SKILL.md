@@ -1,5 +1,5 @@
 ---
-name: red-blue-review
+name: redblue-review-ledger
 description: >-
   基于独立 Git 账本的红蓝代码审查。用于创建账本、送审业务仓库的单个提交、连续区间或离散提交、逐轮修复与复审，以及按获批 SHA 结案归档。
 ---
